@@ -1,0 +1,8 @@
+node_modules/
+release/
+front/dist/
+# Nunca subir datos de conexión ni secretos
+.env
+.env.local
+back/.env*
+*.log

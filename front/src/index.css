@@ -1,0 +1,75 @@
+@import url("https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap");
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root {
+    --background: 210 20% 96%;
+    --foreground: 220 20% 15%;
+
+    --card: 0 0% 100%;
+    --card-foreground: 220 20% 15%;
+
+    --popover: 0 0% 100%;
+    --popover-foreground: 220 20% 15%;
+
+    --primary: 174 60% 40%;
+    --primary-foreground: 0 0% 100%;
+
+    --secondary: 210 15% 92%;
+    --secondary-foreground: 220 20% 25%;
+
+    --muted: 210 12% 90%;
+    --muted-foreground: 215 12% 50%;
+
+    --accent: 174 45% 90%;
+    --accent-foreground: 174 60% 30%;
+
+    --destructive: 0 65% 50%;
+    --destructive-foreground: 0 0% 100%;
+
+    --border: 210 15% 87%;
+    --input: 210 15% 87%;
+    --ring: 174 60% 40%;
+
+    --radius: 0.5rem;
+
+    --sidebar-background: 210 18% 98%;
+    --sidebar-foreground: 220 15% 40%;
+    --sidebar-primary: 174 60% 40%;
+    --sidebar-primary-foreground: 0 0% 100%;
+    --sidebar-accent: 174 40% 94%;
+    --sidebar-accent-foreground: 174 60% 30%;
+    --sidebar-border: 210 15% 90%;
+    --sidebar-ring: 174 60% 40%;
+
+    --success: 152 55% 42%;
+    --success-foreground: 0 0% 100%;
+    --warning: 38 90% 55%;
+    --warning-foreground: 220 20% 8%;
+    --info: 210 70% 55%;
+    --info-foreground: 0 0% 100%;
+  }
+}
+
+@layer base {
+  * {
+    @apply border-border;
+  }
+
+  body {
+    @apply bg-background text-foreground font-sans antialiased;
+    font-family: "Inter", sans-serif;
+  }
+}
+
+@layer utilities {
+  .glass-card {
+    @apply bg-card border border-border rounded-lg shadow-sm;
+  }
+  .stat-card {
+    @apply bg-card border border-border rounded-xl p-5 transition-all duration-200 hover:border-primary/40 shadow-sm;
+  }
+}
