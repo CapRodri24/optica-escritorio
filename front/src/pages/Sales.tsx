@@ -202,6 +202,7 @@ const Sales = () => {
 
   const [showConfirmDialog, setShowConfirmDialog] = useState(false);
   const { imprimirHojas, dialogo: dialogoHojas } = useImpresionPorHojas();
+  const [ticketPorImprimir, setTicketPorImprimir] = useState<Ticket | null>(null);
   // Evita registrar la misma venta dos veces mientras se guarda.
   const [guardandoVenta, setGuardandoVenta] = useState(false);
   const guardandoVentaRef = useRef(false);
@@ -821,7 +822,8 @@ const Sales = () => {
         usuario: user?.name || "",
       };
 
-      setTimeout(() => imprimirTicket(ticket), 300);
+      // Se pregunta si se imprime (a veces no hace falta).
+      setTicketPorImprimir(ticket);
     } catch (error: any) {
       console.error("Error registering sale:", error);
       toast({
@@ -1352,6 +1354,30 @@ const Sales = () => {
                   Confirmar Venta
                 </>
               )}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+      {/* Venta registrada: ¿imprimir? */}
+      <AlertDialog open={!!ticketPorImprimir} onOpenChange={(abierto) => { if (!abierto) setTicketPorImprimir(null); }}>
+        <AlertDialogContent className="sm:max-w-sm">
+          <AlertDialogHeader>
+            <AlertDialogTitle className="flex items-center gap-2">
+              <Check className="w-5 h-5 text-green-600" /> Venta {ticketPorImprimir?.codigo} registrada
+            </AlertDialogTitle>
+            <AlertDialogDescription>
+              {ticketPorImprimir && ticketPorImprimir.lentes.length > 0
+                ? "¿Imprimir el laboratorio y la orden del cliente?"
+                : "¿Imprimir la nota de venta?"}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>No imprimir</AlertDialogCancel>
+            <AlertDialogAction
+              autoFocus
+              onClick={() => { const t = ticketPorImprimir; setTicketPorImprimir(null); if (t) imprimirTicket(t); }}
+            >
+              Imprimir
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
