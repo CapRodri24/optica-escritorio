@@ -3,6 +3,14 @@ import { io, Socket } from 'socket.io-client';
 
 type EventCallback = (data: any) => void;
 
+/** Servidor del WebSocket. Con API relativa ("/api", app de escritorio) es el mismo origen. */
+const urlSocket = (): string => {
+  const api = import.meta.env.VITE_API_URL as string | undefined;
+  if (!api) return 'http://localhost:5000';
+  if (api.startsWith('/')) return window.location.origin;
+  return api.replace(/\/api\/?$/, '');
+};
+
 class SocketService {
   private static instance: SocketService;
   private socket: Socket | null = null;
@@ -10,6 +18,7 @@ class SocketService {
   private isConnected: boolean = false;
   private reconnectAttempts: number = 0;
   private maxReconnectAttempts: number = 5;
+  private tokenEnUso: string | null = null;
 
   private constructor() {}
 
@@ -30,6 +39,16 @@ class SocketService {
     }
 
     const token = localStorage.getItem('opticavision_token');
+    // Ya hay uno conectando con esta misma sesión: no abrir otro.
+    if (this.socket?.active && this.tokenEnUso === token) return;
+    // Sesión nueva o conexión descartada: se reemplaza (los listeners se conservan).
+    if (this.socket) {
+      this.socket.removeAllListeners();
+      this.socket.disconnect();
+      this.socket = null;
+      this.isConnected = false;
+    }
+    this.tokenEnUso = token;
     const userStr = localStorage.getItem('opticavision_user');
     const negocioId = localStorage.getItem('negocioId') || '1';
     const tiendaId = localStorage.getItem('selected_tienda') || 'todas';
@@ -42,9 +61,7 @@ class SocketService {
       }
     } catch (e) {}
 
-    const SOCKET_URL = import.meta.env.VITE_API_URL?.replace('/api', '') || 'http://localhost:5000';
-
-    this.socket = io(SOCKET_URL, {
+    this.socket = io(urlSocket(), {
       auth: {
         token,
         userId,
@@ -53,9 +70,9 @@ class SocketService {
       },
       transports: ['websocket', 'polling'],
       reconnection: true,
-      reconnectionAttempts: this.maxReconnectAttempts,
+      reconnectionAttempts: Infinity,
       reconnectionDelay: 1000,
-      reconnectionDelayMax: 5000,
+      reconnectionDelayMax: 10000,
     });
 
     this.setupListeners();
@@ -84,8 +101,8 @@ class SocketService {
       console.error('❌ Error de conexión WebSocket:', error);
       this.reconnectAttempts++;
       
-      if (this.reconnectAttempts >= this.maxReconnectAttempts) {
-        console.warn('⚠️ Máximos intentos de reconexión alcanzados');
+      if (this.reconnectAttempts === this.maxReconnectAttempts) {
+        console.warn('⚠️ Sin conexión en tiempo real: se sigue reintentando');
         this.emitLocal('connect_error', { error, fatal: true });
       }
     });

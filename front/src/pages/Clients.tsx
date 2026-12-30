@@ -41,6 +41,7 @@ import ClientForm, { ClientFormData } from "./ClientForm";
 import { Separator } from "@/components/ui/separator";
 import { EyeMeasurement } from "@/api/NuevaVentaApi";
 import { PdfMedidas } from "./PdfMedidas";
+import { EditarMedida } from "@/components/EditarMedida";
 import { format, parseISO } from "date-fns";
 import { es } from "date-fns/locale";
 import {
@@ -222,12 +223,16 @@ const MedidasDialog = ({
   onOpenChange,
   client,
   measurements,
+  onEditada,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   client: any;
   measurements: any;
+  /** Tras corregir una medida: vuelve a cargar la actual. */
+  onEditada: () => Promise<void>;
 }) => {
+  const [editando, setEditando] = useState<MedidaGuardada | null>(null);
   const [historial, setHistorial] = useState<MedidaGuardada[]>([]);
   const [loadingHistorial, setLoadingHistorial] = useState(false);
   const [showHistorial, setShowHistorial] = useState(false);
@@ -242,8 +247,18 @@ const MedidasDialog = ({
     } else {
       setHistorial([]);
       setShowHistorial(false);
+      setEditando(null);
     }
   }, [open, client?.id]);
+
+  const alGuardarEdicion = async () => {
+    // La medida ya se guardó: un fallo al refrescar no debe parecer un error al guardar.
+    await Promise.all([
+      onEditada(),
+      getClientMeasurementsHistory(client.id).then(setHistorial),
+    ]).catch((err) => console.error("Error actualizando medidas:", err));
+    setEditando(null);
+  };
 
   const handlePrint = () => {
     if (!measurements) return;
@@ -259,11 +274,15 @@ const MedidasDialog = ({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-2xl max-h-[90vh] overflow-y-auto">
+      <DialogContent
+        className={cn("max-h-[90vh] overflow-y-auto", editando ? "sm:max-w-4xl" : "sm:max-w-2xl")}
+        // Editando, un clic afuera no debe perder lo escrito.
+        onInteractOutside={(e) => { if (editando) e.preventDefault(); }}
+      >
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <Ruler className="h-5 w-5 text-primary" />
-            Medidas Oftálmicas
+            {editando ? `Editar medida del ${formatDateTime(editando.fecha)}` : "Medidas Oftálmicas"}
           </DialogTitle>
           <DialogDescription>
             {client && (
@@ -275,6 +294,16 @@ const MedidasDialog = ({
           </DialogDescription>
         </DialogHeader>
 
+        {editando ? (
+          <EditarMedida
+            key={editando.id}
+            clientId={client.id}
+            medida={editando}
+            onCancelar={() => setEditando(null)}
+            onGuardada={alGuardarEdicion}
+          />
+        ) : (
+        <>
         {measurements ? (
           <div className="space-y-4">
             <div className="flex items-center justify-between">
@@ -358,6 +387,10 @@ const MedidasDialog = ({
             )}
 
             <div className="flex gap-2 pt-2">
+              <Button className="flex-1" onClick={() => setEditando(measurements)}>
+                <Edit className="h-4 w-4 mr-2" />
+                Editar medida
+              </Button>
               <Button variant="outline" className="flex-1" onClick={handlePrint}>
                 <Printer className="h-4 w-4 mr-2" />
                 Imprimir
@@ -406,6 +439,9 @@ const MedidasDialog = ({
                         <span className="text-[10px] text-muted-foreground flex items-center gap-1">
                           <Calendar className="w-3 h-3" />
                           {formatDateTime(m.fecha)}
+                          <Button variant="ghost" size="sm" className="h-6 px-2 text-xs gap-1 text-primary" onClick={() => setEditando(m)}>
+                            <Edit className="w-3 h-3" /> Editar
+                          </Button>
                         </span>
                       </div>
 
@@ -454,6 +490,8 @@ const MedidasDialog = ({
             </div>
           )}
         </div>
+        </>
+        )}
       </DialogContent>
     </Dialog>
   );
@@ -1449,6 +1487,12 @@ export default function ClientsPage() {
         }}
         client={selectedClientMedidas?.client}
         measurements={selectedClientMedidas?.measurements}
+        onEditada={async () => {
+          const cliente = selectedClientMedidas?.client;
+          showToast("Medida actualizada", "success");
+          const measurements = await getClientMeasurements(cliente.id);
+          setSelectedClientMedidas({ client: cliente, measurements: measurements || null });
+        }}
       />
 
       <PedidosDialog

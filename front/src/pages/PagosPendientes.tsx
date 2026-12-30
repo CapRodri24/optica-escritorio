@@ -262,7 +262,7 @@ export default function PagosPendientes() {
     guardandoRef.current = true;
     setGuardando(true);
     try {
-      await registrarPago(
+      const pagada = await registrarPago(
         selectedEntrega.id,
         {
           monto: montoTotal,
@@ -272,13 +272,16 @@ export default function PagosPendientes() {
         user?.name ?? "Usuario"
       );
 
-      const tiendaId = selectedTienda === "todas" ? undefined : selectedTienda;
-      // El pago ya se guardó: un fallo al refrescar no debe parecer un pago fallido.
-      await refreshEntregasState(tiendaId, getDateFilterParams()).catch(() => undefined);
-
       toast({ title: "Pago registrado", description: `Bs ${montoTotal.toFixed(2)} - ${pagoMetodo}` });
       setShowPago(false);
       setSelectedEntrega(null);
+
+      // Comprobante con lo pagado y el saldo actualizados (en celular se descarga).
+      void handlePrintAction(pagada);
+
+      const tiendaId = selectedTienda === "todas" ? undefined : selectedTienda;
+      // El pago ya se guardó: un fallo al refrescar no debe parecer un pago fallido.
+      await refreshEntregasState(tiendaId, getDateFilterParams()).catch(() => undefined);
     } catch (error: any) {
       toast({
         title: "Error",

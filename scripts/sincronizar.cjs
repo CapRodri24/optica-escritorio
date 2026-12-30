@@ -13,7 +13,8 @@ const origenFront = path.resolve(process.argv[3] || path.join(raiz, '..', 'optic
 // Nunca se copian secretos, dependencias, compilados ni datos (.sql, respaldos, planillas).
 const fuera = new Set(['node_modules', '.git', 'dist', '.env', '.env.local', '.env.production', 'migraciones', 'base.sql', 'respaldos', '.vercel', '.netlify'])
 const copiar = (de, a) => {
-  fs.rmSync(a, { recursive: true, force: true })
+  // Se vacía la carpeta salvo node_modules (reinstalar tarda).
+  if (fs.existsSync(a)) for (const x of fs.readdirSync(a)) if (x !== 'node_modules') fs.rmSync(path.join(a, x), { recursive: true, force: true })
   fs.cpSync(de, a, { recursive: true, filter: (f) => !fuera.has(path.basename(f)) && !/\.env(\..*)?$/.test(path.basename(f)) && !/\.(sql|dump|xlsx?|csv)$/i.test(f) })
 }
 

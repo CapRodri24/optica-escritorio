@@ -24,6 +24,8 @@ export interface MedidasOftalmicasData {
   cercaIzquierdo: EyeMeasurement;
   dip: string;
   add: string;
+  /** true: corrige la medida sin cambiar su fecha (no la mueve en el historial). */
+  conservarFecha?: boolean;
   /** Nota opcional de la medida */
   nota?: string;
 }
@@ -320,11 +322,6 @@ export const saveClientMeasurements = async (
 ): Promise<MedidaGuardada> => {
   try {
     const token = getToken();
-
-    // ✅ Validar que ADD esté presente antes de enviar
-    if (!data.add || data.add === "+" || data.add === "-") {
-      throw new Error("El campo ADD es obligatorio para guardar las medidas");
-    }
 
     console.log("📤 Enviando medidas al servidor:", {
       clientId: data.clientId,

@@ -83,7 +83,9 @@ const MAY = (s?: string) => (s ?? "").toUpperCase();
 const nombreLente = (l: LenteTicket) => {
   const sistema = l.tipo === "Bifocal" ? "BIFOCAL" : l.tipo === "Multifocal" ? "MULTIFOCAL" : l.tipo === "Cerca" ? "MONOFOCAL CERCA"
     : l.tipo === "Intermedio" ? "MONOFOCAL INTERMEDIO" : "MONOFOCAL";
-  return `${sistema} ${MAY(l.organico)}`.trim();
+  const organico = MAY(l.organico);
+  // Muchos orgánicos ya empiezan con su tipo: no repetir "BIFOCAL BIFOCAL ...".
+  return organico.startsWith(`${sistema} `) ? organico : `${sistema} ${organico}`.trim();
 };
 
 const tieneCerca = (m?: MedidasTicket | null) => (num(m?.add) ?? 0) > 0;
@@ -136,6 +138,20 @@ class Lapiz {
     this.y += alto;
     this.fuente(tam, negrita);
     return this;
+  }
+  /** Hasta dos filas: los nombres largos pasan a la segunda (achica solo si ni así entran). */
+  dosFilas(t: string, x = M, ancho = DER - M, tam = 8.5) {
+    let tamaño = tam;
+    this.fuente(tamaño);
+    let filas = this.doc.splitTextToSize(t, ancho) as string[];
+    while (tamaño > 5 && filas.length > 2) {
+      tamaño -= 0.25;
+      this.fuente(tamaño);
+      filas = this.doc.splitTextToSize(t, ancho) as string[];
+    }
+    for (const fila of filas) { this.doc.text(fila, x, this.y); this.y += 3.6; }
+    this.y += filas.length > 1 ? 1 : 0.4;
+    return this.fuente(tam);
   }
   /** "Etiqueta: valor" seguido, en una línea. */
   dato(etiqueta: string, valor: string, tam = 9) {
@@ -278,15 +294,15 @@ const bloqueImportes = (l: Lapiz, t: Ticket) => {
   }
 };
 
-/** Lentes (una línea por ojo), montura y productos. */
+/** Lentes (uno por ojo, en una o dos filas), montura y productos. */
 const bloqueDetalle = (l: Lapiz, t: Ticket) => {
   l.fuente(8.5);
   for (const lente of t.lentes) {
     const nombre = nombreLente(lente);
-    l.ajustada(nombre).ajustada(nombre);
-    if (lente.montura) l.ajustada(`MONTURA ${MAY(lente.montura)}`);
+    l.dosFilas(nombre).dosFilas(nombre);
+    if (lente.montura) l.dosFilas(`MONTURA ${MAY(lente.montura)}`);
   }
-  for (const p of t.productos) l.ajustada(`${p.cantidad} ${MAY(p.nombre)}`);
+  for (const p of t.productos) l.dosFilas(`${p.cantidad} ${MAY(p.nombre)}`);
 };
 
 // ---------------------------------------------------------------- hojas
@@ -397,10 +413,17 @@ const hojaNotaEntrega = (t: Ticket): Hoja => (doc, y0) => {
   l.fuente(13, true).texto("NOTA DE ENTREGA", ANCHO / 2, { align: "center" }).baja(5);
   l.fuente(8).texto(t.codigo, ANCHO / 2, { align: "center" }).baja(9);
   l.fuente(9.5, true).texto("CLIENTE", M).baja(5).fuente(9.5).parrafo(`: ${MAY(t.cliente)}`, M, DER - M, 5).baja(5);
-  const saldo = Math.max(0, t.total - t.pagado);
+  const saldo = Math.max(0, Math.round((t.total - t.pagado) * 100) / 100);
   l.fuente(9.5, true).texto("TOTAL", 16).fuente(9.5).texto(bs(t.total), DER - 4, { align: "right" }).baja(5.5);
   l.fuente(9.5, true).texto("A CUENTA", 16).fuente(9.5).texto(bs(t.pagado), DER - 4, { align: "right" }).baja(5.5);
-  l.fuente(9.5, true).texto("SALDO", 16).fuente(9.5).texto(bs(saldo), DER - 4, { align: "right" }).baja(14);
+  if (saldo > 0) {
+    // Aún debe: el saldo va en un recuadro para que no pase desapercibido.
+    l.doc.setLineWidth(0.5);
+    l.doc.rect(M + 4, l.y - 2.5, DER - M - 4, 9);
+    l.baja(3.8).fuente(11, true).texto("SALDO PENDIENTE", M + 7).texto(`Bs ${bs(saldo)}`, DER - 4, { align: "right" }).baja(14);
+  } else {
+    l.fuente(9.5, true).texto("SALDO", 16).fuente(9.5).texto(bs(0), DER - 4, { align: "right" }).baja(14);
+  }
   l.fuente(9.5).texto("Recibi Conforme:", ANCHO / 2, { align: "center" }).baja(20);
   l.linea(10, DER - 6, true).baja(5);
   l.fuente(8.5).texto(MAY(t.cliente), ANCHO / 2, { align: "center" }).baja(2);

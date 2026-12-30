@@ -12,7 +12,8 @@ const config = require('./config.cjs')
 const actualizador = require('./actualizador.cjs')
 const impresion = require('./impresion.cjs')
 
-const PUERTO = 47331
+// Solo en desarrollo se puede cambiar (para probar con la app instalada abierta)
+const PUERTO = (!app.isPackaged && Number(process.env.OPTI_PUERTO)) || 47331
 const ORIGEN = `http://127.0.0.1:${PUERTO}`
 const ESPERA_MAX_MS = 60_000
 
