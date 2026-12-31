@@ -10,6 +10,8 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Separator } from "@/components/ui/separator";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
+import { Switch } from "@/components/ui/switch";
+import { faltaEnLente } from "./salesproducts";
 import {
   Tooltip,
   TooltipContent,
@@ -60,6 +62,9 @@ interface ResumenSalesProps {
   // NUEVA PROP: estado de la caja
   // ============================================
   cajaAbierta?: boolean;
+  /** Venta directa a cuenta: el cliente deja una parte y el saldo queda pendiente. */
+  pagoACuenta: boolean;
+  setPagoACuenta: (v: boolean) => void;
 }
 
 // Cache para nombres de materiales y orgánicos
@@ -125,6 +130,8 @@ const ResumenSales: React.FC<ResumenSalesProps> = ({
   accesoriosLejos,
   accesoriosCerca,
   cajaAbierta = true,
+  pagoACuenta,
+  setPagoACuenta,
 }) => {
   const [montoPagadoAnterior, setMontoPagadoAnterior] = useState<string>("");
   const [efectivoAnterior, setEfectivoAnterior] = useState<string>("");
@@ -147,7 +154,7 @@ const ResumenSales: React.FC<ResumenSalesProps> = ({
       // Cuando se cambia de Mixto a Efectivo o QR
       if (metodoPago === "Efectivo") {
         // Si hay un valor en efectivo, usarlo como monto pagado
-        if (soloVentaDirecta) {
+        if (directaCompleta) {
           setPagoEfectivo(montoPagado); // el monto es el total de la venta
         } else if (pagoEfectivoNum > 0) {
           setMontoPagado(pagoEfectivo);
@@ -160,7 +167,7 @@ const ResumenSales: React.FC<ResumenSalesProps> = ({
         setPagoQR("");
         setQrAnterior("");
       } else if (metodoPago === "QR") {
-        if (soloVentaDirecta) {
+        if (directaCompleta) {
           setPagoQR(montoPagado); // el monto es el total de la venta
         } else if (pagoQRNum > 0) {
           setMontoPagado(pagoQR);
@@ -244,15 +251,30 @@ const ResumenSales: React.FC<ResumenSalesProps> = ({
   // USAR el total que viene del padre (ya incluye el descuento)
   const totalReal = total;
 
-  const hayLentesSinMaterial = todosLosLentes.some(l => !l.materialId);
+  const hayLentesSinMaterial = todosLosLentes.some(l => faltaEnLente(l) === "Material");
+  const hayLentesSinMontura = todosLosLentes.some(l => faltaEnLente(l) === "Montura");
 
-  // Venta directa (sin lentes): se paga completa y se entrega en el momento.
+  // Venta directa (sin lentes): se entrega en el momento y se paga completa,
+  // salvo que se active "Pago a cuenta".
   const soloVentaDirecta = todosLosLentes.length === 0 && productosAdicionales.length > 0;
+  const directaCompleta = soloVentaDirecta && !pagoACuenta;
+  const faltaClienteACuenta = soloVentaDirecta && pagoACuenta && saldo > 0 && !selectedClient;
+  // Al vaciar la venta se vuelve al pago completo.
+  useEffect(() => { if (!soloVentaDirecta && pagoACuenta) setPagoACuenta(false); }, [soloVentaDirecta]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const cambiarPagoACuenta = (activar: boolean) => {
+    // Al activarlo el monto queda vacío para escribirlo; al quitarlo vuelve al total.
+    setMontoPagado("");
+    setPagoEfectivo("");
+    setPagoQR("");
+    setPagoACuenta(activar);
+  };
+
   useEffect(() => {
-    if (!soloVentaDirecta) return;
+    if (!directaCompleta) return;
     const completo = totalReal > 0 ? String(Math.round(totalReal * 100) / 100) : "";
     if (montoPagado !== completo) handleMontoPagadoChange(completo);
-  }, [soloVentaDirecta, totalReal]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [directaCompleta, totalReal]); // eslint-disable-line react-hooks/exhaustive-deps
 
 
   const isButtonDisabled = () => {
@@ -262,7 +284,8 @@ const ResumenSales: React.FC<ResumenSalesProps> = ({
     if (!cajaAbierta) return true;
 
     if (todosLosLentes.length === 0 && productosAdicionales.length === 0) return true;
-    if (hayLentesSinMaterial) return true;
+    if (hayLentesSinMaterial || hayLentesSinMontura) return true;
+    if (faltaClienteACuenta) return true;
     if (descuentoNum > 0 && !motivoDescuento) return true;
     if (!metodoPago) return true;
     if (subtotalReal > 0 && montoPagadoNum === 0) return true;
@@ -288,6 +311,9 @@ const ResumenSales: React.FC<ResumenSalesProps> = ({
     if (hayLentesSinMaterial) {
       return "⚠️ Seleccione el material del orgánico para todos los lentes";
     }
+    if (hayLentesSinMontura) {
+      return "⚠️ Seleccione la montura en los lentes marcados como Solo montura";
+    }
     if (descuentoNum > 0 && !motivoDescuento) {
       return "⚠️ Ingrese el motivo del descuento";
     }
@@ -296,6 +322,9 @@ const ResumenSales: React.FC<ResumenSalesProps> = ({
     }
     if (subtotalReal > 0 && montoPagadoNum === 0) {
       return "⚠️ Ingrese el monto que paga el cliente";
+    }
+    if (faltaClienteACuenta) {
+      return "⚠️ Seleccione el cliente: el saldo queda pendiente a su nombre";
     }
     if (metodoPago === "Mixto") {
       if (pagoEfectivoNum === 0 || pagoQRNum === 0) {
@@ -434,23 +463,17 @@ const ResumenSales: React.FC<ResumenSalesProps> = ({
               <div className="flex items-center gap-2">
                 <Package className="w-4 h-4 text-muted-foreground" />
                 <span className="text-xs font-medium text-muted-foreground">PRODUCTOS</span>
-                {hayLentesSinMaterial && (
-                  <Badge variant="destructive" className="text-[10px] ml-auto">
-                    <AlertCircle className="w-3 h-3 mr-1" />
-                    Material requerido
-                  </Badge>
-                )}
               </div>
               
               <div className="bg-card rounded-lg border border-border divide-y divide-border">
                 {todosLosLentes.map((lente, index) => {
                   const items = getLenteItems(lente);
-                  const sinMaterial = !lente.materialId;
+                  const falta = faltaEnLente(lente);
                   
                   return (
                     <div 
                       key={lente.id || `lente-${index}`} 
-                      className={`p-3 ${sinMaterial ? 'border-l-4 border-l-red-500' : ''}`}
+                      className={`p-3 ${falta ? 'border-l-4 border-l-red-500' : ''}`}
                     >
                       <div className="flex justify-between items-start mb-1">
                         <div>
@@ -460,10 +483,13 @@ const ResumenSales: React.FC<ResumenSalesProps> = ({
                               <Badge variant="default" className="ml-2 text-[10px]">Principal</Badge>
                             )}
                           </span>
-                          {sinMaterial && (
+                          {lente.soloMontura && (
+                            <Badge variant="secondary" className="ml-2 text-[10px]">Solo montura</Badge>
+                          )}
+                          {falta && (
                             <Badge variant="destructive" className="ml-2 text-[10px]">
                               <AlertCircle className="w-3 h-3 mr-1" />
-                              Material requerido
+                              {falta === "Montura" ? "Montura requerida" : "Material requerido"}
                             </Badge>
                           )}
                         </div>
@@ -609,7 +635,17 @@ const ResumenSales: React.FC<ResumenSalesProps> = ({
               </div>
             </div>
 
-            {soloVentaDirecta ? (
+            {soloVentaDirecta && (
+              <label className="flex items-center justify-between gap-3 rounded-lg border border-border p-3 cursor-pointer">
+                <span>
+                  <span className="block text-sm font-medium">Pago a cuenta</span>
+                  <span className="block text-xs text-muted-foreground">El cliente deja una parte y debe el resto.</span>
+                </span>
+                <Switch checked={pagoACuenta} onCheckedChange={cambiarPagoACuenta} aria-label="Pago a cuenta" />
+              </label>
+            )}
+
+            {directaCompleta ? (
               <div className="rounded-lg border border-green-200 bg-green-50 p-3 text-sm dark:border-green-800 dark:bg-green-950/20">
                 <div className="flex items-center justify-between">
                   <span className="flex items-center gap-2 font-medium"><Check className="h-4 w-4 text-green-600" /> Pago completo</span>
@@ -676,6 +712,10 @@ const ResumenSales: React.FC<ResumenSalesProps> = ({
                   <p className="text-xs text-red-500 mt-2">El monto pagado es obligatorio</p>
                 )}
                 
+                {faltaClienteACuenta && (
+                  <p className="text-xs text-red-500 mt-2">Seleccione el cliente: el saldo queda pendiente a su nombre</p>
+                )}
+
                 {montoPagadoNum > 0 && (
                   <div className="mt-3 space-y-2">
                     <div className="flex justify-between items-center text-sm">
@@ -800,17 +840,6 @@ const ResumenSales: React.FC<ResumenSalesProps> = ({
                 </div>
               )}
             </div>
-
-            {hayLentesSinMaterial && (
-              <div className="bg-red-50 dark:bg-red-950/20 border border-red-200 dark:border-red-800 rounded-lg p-3 flex items-start gap-2">
-                <AlertCircle className="w-4 h-4 text-red-600 mt-0.5 flex-shrink-0" />
-                <div className="text-sm text-red-700 dark:text-red-400">
-                  <p className="font-medium">Material del orgánico requerido</p>
-                  <p className="text-xs">Todos los lentes deben tener seleccionado un material del orgánico para continuar.</p>
-                </div>
-              </div>
-            )}
-
 
             <TooltipProvider>
               <Tooltip>

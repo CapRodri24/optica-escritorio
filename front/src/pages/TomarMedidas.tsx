@@ -10,6 +10,8 @@ import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/context/AuthContext";
 import { useStore, TIENDAS } from "@/context/StoreContext";
 import ClientForm, { ClientFormData } from "./ClientForm";
+import { completarMedidas, esSoloCerca } from "@/lib/medidas";
+import { useBorradorMedidas } from "@/hooks/useBorradorMedidas";
 
 // ============================================
 // IMPORTACIÓN TODO DESDE MedidasOftalmicas
@@ -82,6 +84,7 @@ const TomarMedidas = () => {
   const [dip, setDip] = useState("");
   const [add, setAdd] = useState("");
   const [nota, setNota] = useState("");
+  const [soloCerca, setSoloCerca] = useState(false);
   const [medidaIdActual, setMedidaIdActual] = useState<string | null>(null);
 
   const [isNewClientOpen, setIsNewClientOpen] = useState(false);
@@ -149,8 +152,26 @@ const TomarMedidas = () => {
     setDip("");
     setAdd("");
     setNota("");
+    setSoloCerca(false);
     setMedidaIdActual(null);
   }, []);
+
+  // Lo que se va escribiendo se guarda solo y se recupera si se sale sin guardar.
+  const { iniciar: iniciarMedidas, descartar: descartarBorrador } = useBorradorMedidas(
+    selectedClient?.id || null,
+    { lejosDerecho, lejosIzquierdo, cercaDerecho, cercaIzquierdo, dip, add, nota, soloCerca, medidaId: medidaIdActual },
+    (m) => {
+      setLejosDerecho(m.lejosDerecho);
+      setLejosIzquierdo(m.lejosIzquierdo);
+      setCercaDerecho(m.cercaDerecho);
+      setCercaIzquierdo(m.cercaIzquierdo);
+      setDip(m.dip);
+      setAdd(m.add);
+      setNota(m.nota);
+      setSoloCerca(m.soloCerca);
+      setMedidaIdActual(m.medidaId);
+    }
+  );
 
   const handleSelectClient = useCallback(
     async (client: Client) => {
@@ -161,21 +182,11 @@ const TomarMedidas = () => {
         setClients([]);
 
         const measurements = await getClientMeasurements(client.id);
-        if (measurements) {
-          setLejosDerecho(measurements.lejosDerecho);
-          setLejosIzquierdo(measurements.lejosIzquierdo);
-          setCercaDerecho(measurements.cercaDerecho);
-          setCercaIzquierdo(measurements.cercaIzquierdo);
-          setDip(measurements.dip);
-          setAdd(measurements.add);
-          setNota(measurements.nota || "");
-          setMedidaIdActual(null);
-          toast({
-            title: "Medidas cargadas",
-            description: "Se cargaron las medidas más recientes del cliente",
-          });
-        } else {
-          resetMedidas();
+        const recuperado = iniciarMedidas(client.id, measurements);
+        if (recuperado) {
+          toast({ title: "Medidas recuperadas", description: "Se recuperó lo que estabas llenando para este cliente" });
+        } else if (measurements) {
+          toast({ title: "Medidas cargadas", description: "Se cargaron las medidas más recientes del cliente" });
         }
       } catch (error: any) {
         toast({
@@ -187,7 +198,7 @@ const TomarMedidas = () => {
         setIsLoading(false);
       }
     },
-    [toast, resetMedidas]
+    [toast, iniciarMedidas]
   );
 
   const handleLoadMedidaFromHistory = useCallback((medida: MedidaGuardada) => {
@@ -198,6 +209,7 @@ const TomarMedidas = () => {
     setDip(medida.dip);
     setAdd(medida.add);
     setNota(medida.nota || "");
+    setSoloCerca(esSoloCerca(medida));
     setMedidaIdActual(medida.id);
   }, []);
 
@@ -229,7 +241,7 @@ const TomarMedidas = () => {
 
         setSelectedClient(r.cliente);
         setIsNewClientOpen(false);
-        resetMedidas();
+        iniciarMedidas(r.cliente.id, null);
         toast({ title: mensajeCliente(r) });
       } catch (error: any) {
         toast({
@@ -241,7 +253,7 @@ const TomarMedidas = () => {
         setIsCreatingClient(false);
       }
     },
-    [isStoreSelected, toast, resetMedidas, similares.guardar]
+    [isStoreSelected, toast, iniciarMedidas, similares.guardar]
   );
 
   const handleUpdateClient = useCallback(
@@ -322,10 +334,12 @@ const TomarMedidas = () => {
       lejosIzquierdo.cilindro !== "" ||
       lejosIzquierdo.eje !== "";
 
-    if (!hasLejos) {
+    const hasCerca = [cercaDerecho, cercaIzquierdo].some((o) => o.esfera !== "" || o.cilindro !== "" || o.eje !== "");
+
+    if (soloCerca ? !hasCerca : !hasLejos && !(addNum > 0)) {
       toast({
         title: "Error",
-        description: "Ingrese al menos las medidas de LEJOS",
+        description: soloCerca ? "Ingrese las medidas de CERCA" : "Ingrese al menos las medidas de LEJOS",
         variant: "destructive",
       });
       return;
@@ -333,13 +347,15 @@ const TomarMedidas = () => {
 
     setIsSaving(true);
     try {
+      const completas = completarMedidas({ lejosDerecho, lejosIzquierdo, cercaDerecho, cercaIzquierdo, add, soloCerca });
       const measurementData: MedidasOftalmicasData = {
         clientId: selectedClient.id,
         medidaId: medidaIdActual,
-        lejosDerecho,
-        lejosIzquierdo,
-        cercaDerecho,
-        cercaIzquierdo,
+        // Lo que quedó vacío se guarda como 0.
+        lejosDerecho: completas.lejosDerecho,
+        lejosIzquierdo: completas.lejosIzquierdo,
+        cercaDerecho: completas.cercaDerecho,
+        cercaIzquierdo: completas.cercaIzquierdo,
         dip,
         add,
         nota,
@@ -354,6 +370,7 @@ const TomarMedidas = () => {
           : `Medidas registradas para ${selectedClient.nombre} ${selectedClient.apellidos}`,
       });
 
+      descartarBorrador(selectedClient.id);
       setSelectedClient(null);
       resetMedidas();
     } catch (error: any) {
@@ -375,9 +392,11 @@ const TomarMedidas = () => {
     dip,
     add,
     nota,
+    soloCerca,
     isStoreSelected,
     toast,
     resetMedidas,
+    descartarBorrador,
   ]);
 
   const tieneMedidasLejos =
@@ -580,6 +599,8 @@ const TomarMedidas = () => {
         clientId={selectedClient?.id || null}
         nota={nota}
         setNota={setNota}
+        soloCerca={soloCerca}
+        setSoloCerca={setSoloCerca}
         medidaIdActual={medidaIdActual}
         setMedidaIdActual={setMedidaIdActual}
         onLoadMedida={handleLoadMedidaFromHistory}

@@ -1,5 +1,6 @@
 // src/api/ClientesApi.ts
 import axios from "axios";
+import { expandirMedida } from "@/lib/medidas";
 
 const API_URL = import.meta.env.VITE_API_URL || "http://localhost:5000/api";
 
@@ -112,6 +113,7 @@ export const emptyEye: EyeMeasurement = {
 
 export const formatOpticalValue = (value: string, field: string): string => {
   if (value === "" || value === "-" || value === "+") return value;
+  if (field === "esfera" || field === "cilindro") value = expandirMedida(value);
   if (field === "eje") {
     const num = parseInt(value);
     if (isNaN(num)) return "";

@@ -135,6 +135,8 @@ export interface VentaData {
   metodoPago: string;
   pagoEfectivo: number;
   pagoQR: number;
+  /** Venta directa a cuenta: deja saldo pendiente. */
+  pagoACuenta?: boolean;
   /** Imprimir intermedio (ESF + ADD/2). Solo si hay ADD. */
   intermedio?: boolean;
   /** Observación de la venta directa. */

@@ -12,7 +12,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import SalesProducts, { LenteAdicional, ProductoAdicional, AccesoriosLente } from "./salesproducts";
+import SalesProducts, { faltaEnLente, LenteAdicional, ProductoAdicional, AccesoriosLente } from "./salesproducts";
 import { Search, UserPlus, Check, Eye, Package, User, AlertCircle, X, Store } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 import {
@@ -35,6 +35,8 @@ import ClientForm, { ClientFormData } from "./ClientForm";
 import { descargar, hojasVenta, logoComoDataUrl, pdfVenta, type Ticket } from "@/lib/tickets";
 import { useImpresionPorHojas } from "@/components/ImpresionPorHojas";
 import { useIsMobile } from "@/hooks/use-mobile";
+import { completarMedidas, esSoloCerca } from "@/lib/medidas";
+import { useBorradorMedidas } from "@/hooks/useBorradorMedidas";
 
 // ============================================
 // IMPORTAR MedidasOftalmicas + helpers compartidos
@@ -74,7 +76,7 @@ import { getCashBox } from "@/api/CajaApi";
 // ============================================
 // HELPER: VALIDAR SI EL ADD ES VÁLIDO (> 0)
 // ============================================
-// Se mantiene la regla original: cerca solo se considera cuando ADD > 0.
+// Cerca se considera cuando ADD > 0, o cuando la medida se toma solo de cerca.
 const isAddPositive = (addValue: string | null | undefined): boolean => {
   if (!addValue) return false;
   const cleaned = addValue.toString().trim().replace(",", ".");
@@ -157,6 +159,7 @@ const Sales = () => {
   const [dip, setDip] = useState("");
   const [add, setAdd] = useState("");
 
+  const [soloCerca, setSoloCerca] = useState(false);
   const [notaMedida, setNotaMedida] = useState("");
   const [observacion, setObservacion] = useState("");
   const [pedirLente, setPedirLente] = useState(0);
@@ -199,6 +202,7 @@ const Sales = () => {
   const [pagoEfectivo, setPagoEfectivo] = useState<string>("");
   const [pagoQR, setPagoQR] = useState<string>("");
   const [montoPagado, setMontoPagado] = useState<string>("");
+  const [pagoACuenta, setPagoACuenta] = useState(false);
 
   const [showConfirmDialog, setShowConfirmDialog] = useState(false);
   const { imprimirHojas, dialogo: dialogoHojas } = useImpresionPorHojas();
@@ -269,11 +273,11 @@ const Sales = () => {
     lejosIzquierdo.av !== "";
 
   // ============================================================
-  // Cerca solo es válida si ADD > 0 (como antes).
+  // Cerca es válida si ADD > 0 o si la medida se toma solo de cerca.
   // ADD ya no es obligatorio: si está vacío, simplemente no hay cerca.
   // ============================================================
   const tieneMedidasCerca =
-    isAddPositive(add) &&
+    (soloCerca || isAddPositive(add)) &&
     (cercaDerecho.esfera !== "" ||
       cercaDerecho.cilindro !== "" ||
       cercaDerecho.eje !== "" ||
@@ -283,6 +287,9 @@ const Sales = () => {
       cercaIzquierdo.eje !== "" ||
       cercaIzquierdo.av !== "");
 
+  // El intermedio se calcula con lejos + ADD/2: no aplica en solo cerca.
+  const conIntermedio = intermedio && tieneMedidasCerca && !soloCerca;
+
   useEffect(() => {
     if (tieneMedidasLejos && !tieneMedidasCerca && tipoLente !== "Lejos") {
       setTipoLente("Lejos");
@@ -291,17 +298,12 @@ const Sales = () => {
     }
   }, [tieneMedidasLejos, tieneMedidasCerca]);
 
-  const lejosCompleto = () => {
-    if (!tieneMedidasLejos) return true;
-    return isEyeMeasurementComplete(lejosDerecho) && isEyeMeasurementComplete(lejosIzquierdo);
-  };
-
-  const cercaCompleto = () => {
-    if (!tieneMedidasCerca) return true;
-    return isEyeMeasurementComplete(cercaDerecho) && isEyeMeasurementComplete(cercaIzquierdo);
-  };
-
-  const medidasValidas = lejosCompleto() && cercaCompleto();
+  // Los campos vacíos valen 0.
+  const medidasCompletas = completarMedidas({ lejosDerecho, lejosIzquierdo, cercaDerecho, cercaIzquierdo, add, soloCerca });
+  const medidasValidas = [
+    ...(tieneMedidasLejos ? [medidasCompletas.lejosDerecho, medidasCompletas.lejosIzquierdo] : []),
+    ...(tieneMedidasCerca ? [medidasCompletas.cercaDerecho, medidasCompletas.cercaIzquierdo] : []),
+  ].every(isEyeMeasurementComplete);
 
   const resetMedidas = useCallback(() => {
     setLejosDerecho({ ...emptyEye });
@@ -311,35 +313,46 @@ const Sales = () => {
     setDip("");
     setAdd("");
     setNotaMedida("");
+    setSoloCerca(false);
     setMedidaIdActual(null);
   }, []);
 
-  useEffect(() => {
-    if (selectedClient) {
-      const loadMeasurements = async () => {
-        const medidas = await getClientMeasurements(selectedClient.id);
-        if (medidas) {
-          setLejosDerecho(medidas.lejosDerecho);
-          setLejosIzquierdo(medidas.lejosIzquierdo);
-          setCercaDerecho(medidas.cercaDerecho);
-          setCercaIzquierdo(medidas.cercaIzquierdo);
-          setDip(medidas.dip);
-          setAdd(medidas.add);
-          setNotaMedida(medidas.nota || "");
-          setMedidaIdActual(null);
-          toast({
-            title: "Medidas cargadas",
-            description: "Se cargaron las medidas más recientes del cliente",
-          });
-        } else {
-          resetMedidas();
-        }
-      };
-      loadMeasurements();
-    } else {
-      resetMedidas();
+  // Lo que se va escribiendo se guarda solo y se recupera si se sale sin guardar.
+  const { iniciar: iniciarMedidas, descartar: descartarBorrador } = useBorradorMedidas(
+    selectedClient?.id || null,
+    { lejosDerecho, lejosIzquierdo, cercaDerecho, cercaIzquierdo, dip, add, nota: notaMedida, soloCerca, medidaId: medidaIdActual },
+    (m) => {
+      setLejosDerecho(m.lejosDerecho);
+      setLejosIzquierdo(m.lejosIzquierdo);
+      setCercaDerecho(m.cercaDerecho);
+      setCercaIzquierdo(m.cercaIzquierdo);
+      setDip(m.dip);
+      setAdd(m.add);
+      setNotaMedida(m.nota);
+      setSoloCerca(m.soloCerca);
+      setMedidaIdActual(m.medidaId);
     }
-  }, [selectedClient, resetMedidas, toast]);
+  );
+
+  useEffect(() => {
+    if (!selectedClient) {
+      resetMedidas();
+      return;
+    }
+    let cancelado = false;
+    const loadMeasurements = async () => {
+      const medidas = await getClientMeasurements(selectedClient.id);
+      if (cancelado) return; // se eligió otro cliente mientras cargaba
+      const recuperado = iniciarMedidas(selectedClient.id, medidas);
+      if (recuperado) {
+        toast({ title: "Medidas recuperadas", description: "Se recuperó lo que estabas llenando para este cliente" });
+      } else if (medidas) {
+        toast({ title: "Medidas cargadas", description: "Se cargaron las medidas más recientes del cliente" });
+      }
+    };
+    void loadMeasurements();
+    return () => { cancelado = true; };
+  }, [selectedClient?.id, resetMedidas, iniciarMedidas, toast]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const handleLoadMedidaFromHistory = useCallback((medida: MedidaGuardada) => {
     setLejosDerecho(medida.lejosDerecho);
@@ -349,6 +362,7 @@ const Sales = () => {
     setDip(medida.dip);
     setAdd(medida.add);
     setNotaMedida(medida.nota || "");
+    setSoloCerca(esSoloCerca(medida));
     setMedidaIdActual(medida.id);
   }, []);
 
@@ -573,10 +587,13 @@ const Sales = () => {
           });
           return;
         }
-        if (!lente.materialId) {
+        const falta = faltaEnLente(lente);
+        if (falta) {
           toast({
             title: "Error",
-            description: `El lente no tiene material del orgánico seleccionado`,
+            description: falta === "Montura"
+              ? `El lente ${lente.tipo} es solo montura: seleccione la montura`
+              : `El lente no tiene material del orgánico seleccionado`,
             variant: "destructive",
           });
           return;
@@ -606,6 +623,15 @@ const Sales = () => {
       toast({
         title: "Error",
         description: "Ingrese el monto que paga el cliente",
+        variant: "destructive",
+      });
+      return;
+    }
+
+    if (lentesAdicionales.length === 0 && saldo > 0 && !selectedClient) {
+      toast({
+        title: "Falta el cliente",
+        description: "Seleccione el cliente: el saldo queda pendiente a su nombre",
         variant: "destructive",
       });
       return;
@@ -664,7 +690,7 @@ const Sales = () => {
 
     for (const lente of lentesAdicionales) {
       // ✅ LEER NOMBRES DIRECTAMENTE DEL OBJETO lente (ya los guarda SalesProducts)
-      const materialNombre = lente.materialNombre || "Sin material";
+      const materialNombre = lente.soloMontura ? "" : lente.materialNombre || "Sin material";
       const frameNombre = lente.frameNombre || "";
       const franelaNombre = lente.accesorios?.franelaNombre || "";
       const estucheNombre = lente.accesorios?.estucheNombre || "";
@@ -673,6 +699,7 @@ const Sales = () => {
         tipo: lente.tipo,
         materialId: lente.materialId || "",
         frameId: lente.frameId || "",
+        soloMontura: !!lente.soloMontura,
         precioTotal: lente.precioTotal || 0,
         gradoCalculado: lente.gradoCalculado,
         rangoSeleccionado: lente.rangoSeleccionado,
@@ -726,10 +753,10 @@ const Sales = () => {
       tiendaNombre: tiendaNombre,
       registradoPor: user?.name || "Usuario",
       medidas: {
-        lejosDerecho,
-        lejosIzquierdo,
-        cercaDerecho,
-        cercaIzquierdo,
+        lejosDerecho: medidasCompletas.lejosDerecho,
+        lejosIzquierdo: medidasCompletas.lejosIzquierdo,
+        cercaDerecho: medidasCompletas.cercaDerecho,
+        cercaIzquierdo: medidasCompletas.cercaIzquierdo,
         dip,
         add: addParaBackend,
         nota: notaMedida,
@@ -740,7 +767,8 @@ const Sales = () => {
       metodoPago: metodoPago as "Efectivo" | "QR" | "Mixto",
       pagoEfectivo: pagoEfectivoNum,
       pagoQR: pagoQRNum,
-      intermedio: intermedio && tieneMedidasCerca,
+      pagoACuenta: lentesAdicionales.length === 0 && pagoACuenta,
+      intermedio: conIntermedio,
       observacion: lentesAdicionales.length === 0 ? observacion.trim() : "",
     };
 
@@ -763,14 +791,15 @@ const Sales = () => {
         : "Cliente sin registrar";
 
       const medidasParaDocumento = {
-        lejosDerecho: { ...lejosDerecho },
-        lejosIzquierdo: { ...lejosIzquierdo },
-        cercaDerecho: { ...cercaDerecho },
-        cercaIzquierdo: { ...cercaIzquierdo },
+        lejosDerecho: { ...medidasCompletas.lejosDerecho },
+        lejosIzquierdo: { ...medidasCompletas.lejosIzquierdo },
+        cercaDerecho: { ...medidasCompletas.cercaDerecho },
+        cercaIzquierdo: { ...medidasCompletas.cercaIzquierdo },
         dip,
         add: addParaBackend,
       };
 
+      if (selectedClient) descartarBorrador(selectedClient.id);
       setSelectedClient(null);
       setSearchTerm("");
       resetMedidas();
@@ -788,6 +817,7 @@ const Sales = () => {
       setPagoEfectivo("");
       setPagoQR("");
       setMontoPagado("");
+      setPagoACuenta(false);
       setMostrarLenteLejos(true);
       setMostrarLenteCerca(true);
       setAccesoriosLejos({ franela: false, franelaId: "", estuche: false, estucheId: "" });
@@ -1040,10 +1070,12 @@ const Sales = () => {
               clientId={selectedClient?.id || null}
               nota={notaMedida}
               setNota={setNotaMedida}
+              soloCerca={soloCerca}
+              setSoloCerca={setSoloCerca}
               medidaIdActual={medidaIdActual}
               setMedidaIdActual={setMedidaIdActual}
               onLoadMedida={handleLoadMedidaFromHistory}
-              intermedio={intermedio && tieneMedidasCerca}
+              intermedio={conIntermedio}
               onAgregarLente={() => setPedirLente((n) => n + 1)}
             >
               <SalesProducts
@@ -1090,7 +1122,7 @@ const Sales = () => {
                 setObservacion={setObservacion}
                 pedirLente={pedirLente}
                 seccion="lentes"
-                intermedio={intermedio && tieneMedidasCerca}
+                intermedio={conIntermedio}
               />
             </MedidasOftalmicas>
 
@@ -1141,7 +1173,7 @@ const Sales = () => {
               observacion={observacion}
               setObservacion={setObservacion}
                 seccion="lentes"
-                intermedio={intermedio && tieneMedidasCerca}
+                intermedio={conIntermedio}
               />
             </div>
 
@@ -1193,6 +1225,8 @@ const Sales = () => {
               accesoriosLejos={accesoriosLejos}
               accesoriosCerca={accesoriosCerca}
               cajaAbierta={cajaAbierta}
+              pagoACuenta={pagoACuenta}
+              setPagoACuenta={setPagoACuenta}
             />
           </div>
         </div>

@@ -7,12 +7,11 @@ import { MedidasOftalmicas } from "@/components/MedidasOftalmicas";
 import { saveClientMeasurements } from "@/api/MedidorApi";
 import type { MedidaGuardada } from "@/api/ClientesApi";
 import type { EyeMeasurement } from "@/api/NuevaVentaApi";
+import { completarMedidas, esSoloCerca, tieneDatoOjo } from "@/lib/medidas";
 
 const ojo = (o?: Partial<EyeMeasurement>): EyeMeasurement => ({
   esfera: o?.esfera || "", cilindro: o?.cilindro || "", eje: o?.eje || "", av: "",
 });
-const tieneDato = (o: EyeMeasurement) => !!(o.esfera || o.cilindro || o.eje);
-const incompleto = (v: string) => v === "+" || v === "-";
 
 export function EditarMedida({ clientId, medida, onCancelar, onGuardada }: {
   clientId: string;
@@ -27,31 +26,32 @@ export function EditarMedida({ clientId, medida, onCancelar, onGuardada }: {
   const [dip, setDip] = useState(medida.dip || "");
   const [add, setAdd] = useState(medida.add || "");
   const [nota, setNota] = useState(medida.nota || "");
+  const [soloCerca, setSoloCerca] = useState(esSoloCerca(medida));
   const [ventanaMovil, setVentanaMovil] = useState(false);
   const [guardando, setGuardando] = useState(false);
   const [error, setError] = useState("");
 
-  const hayLejos = tieneDato(lejosDerecho) || tieneDato(lejosIzquierdo);
+  const hayLejos = tieneDatoOjo(lejosDerecho) || tieneDatoOjo(lejosIzquierdo);
   const hayAdd = parseFloat(add) > 0;
+  const hayCerca = tieneDatoOjo(cercaDerecho) || tieneDatoOjo(cercaIzquierdo);
 
   const guardar = async () => {
     if (guardando) return;
-    if (!hayLejos) { setError("Escribe al menos las medidas de lejos"); return; }
-    if ([lejosDerecho, lejosIzquierdo].some((o) => incompleto(o.esfera) || incompleto(o.cilindro))) {
-      setError("Hay una medida sin completar");
-      return;
-    }
+    if (soloCerca && !hayCerca) { setError("Escribe las medidas de cerca"); return; }
+    if (!soloCerca && !hayLejos && !hayAdd) { setError("Escribe al menos las medidas de lejos"); return; }
+    // Lo que quedó vacío se guarda como 0.
+    const m = completarMedidas({ lejosDerecho, lejosIzquierdo, cercaDerecho, cercaIzquierdo, add, soloCerca });
     setGuardando(true);
     setError("");
     try {
       await saveClientMeasurements({
         clientId,
         medidaId: medida.id,
-        lejosDerecho,
-        lejosIzquierdo,
-        // Sin ADD no hay medida de cerca.
-        cercaDerecho: hayAdd ? cercaDerecho : ojo(),
-        cercaIzquierdo: hayAdd ? cercaIzquierdo : ojo(),
+        lejosDerecho: m.lejosDerecho,
+        lejosIzquierdo: m.lejosIzquierdo,
+        // Sin ADD no hay medida de cerca, salvo que se tome solo de cerca.
+        cercaDerecho: hayAdd || soloCerca ? m.cercaDerecho : ojo(),
+        cercaIzquierdo: hayAdd || soloCerca ? m.cercaIzquierdo : ojo(),
         dip,
         add: hayAdd ? add : "",
         nota,
@@ -81,7 +81,9 @@ export function EditarMedida({ clientId, medida, onCancelar, onGuardada }: {
         add={add}
         setAdd={setAdd}
         tieneMedidasLejos={hayLejos}
-        tieneMedidasCerca={hayAdd && hayLejos}
+        tieneMedidasCerca={soloCerca ? hayCerca : hayAdd && hayLejos}
+        soloCerca={soloCerca}
+        setSoloCerca={setSoloCerca}
         showMeasurementsModal={ventanaMovil}
         setShowMeasurementsModal={setVentanaMovil}
         nota={nota}

@@ -1,5 +1,5 @@
 // src/pages/salesproducts.tsx
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import {
   searchOrganic,
   searchMaterialsByType,
@@ -33,6 +33,7 @@ import {
 } from "@/components/ui/dialog";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Checkbox } from "@/components/ui/checkbox";
+import { Switch } from "@/components/ui/switch";
 
 // Interfaces exportadas
 export interface AccesoriosLente {
@@ -58,7 +59,13 @@ export interface LenteAdicional {
   precioMontura?: number;
   gradoCalculado?: number;
   rangoSeleccionado?: RangoOrganico | null;
+  /** El cliente ya tiene sus orgánicos: solo se vende la montura (obligatoria). */
+  soloMontura?: boolean;
 }
+
+/** Qué le falta a un lente para poder venderse. */
+export const faltaEnLente = (l: Pick<LenteAdicional, "soloMontura" | "materialId" | "frameId">): "Material" | "Montura" | null =>
+  l.soloMontura ? (l.frameId ? null : "Montura") : l.materialId ? null : "Material";
 
 export interface ProductoAdicional {
   id: string;
@@ -164,6 +171,20 @@ const mostrarLente = (id: string) =>
     const tarjeta = Array.from(document.querySelectorAll<HTMLElement>(`[data-lente="${id}"]`)).find((e) => e.offsetParent !== null);
     tarjeta?.scrollIntoView({ behavior: "smooth", block: "center" });
   }, 150);
+
+/**
+ * Resultados de una búsqueda dentro de la tarjeta (flotando, la tarjeta los recortaba).
+ * Si no entran en la pantalla, se desliza lo justo para verlos.
+ */
+const ListaResultados = ({ cantidad, children }: { cantidad: number; children: React.ReactNode }) => {
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => { ref.current?.scrollIntoView({ behavior: "smooth", block: "nearest" }); }, [cantidad]);
+  return (
+    <div ref={ref} className="mt-1 w-full max-h-60 overflow-auto rounded-lg border border-border bg-background shadow-sm scroll-mb-4">
+      {children}
+    </div>
+  );
+};
 
 const crearNuevoLente = (tipo: TipoLente): LenteAdicional => {
   return {
@@ -597,6 +618,31 @@ const SalesProducts: React.FC<SalesProductsProps> = ({
     );
   };
 
+  const handleSoloMontura = (id: string, activo: boolean) => {
+    if (activo) {
+      // El orgánico queda bloqueado: se quita el que estuviera elegido y su precio.
+      const key = `adicional-${id}`;
+      setOrganicSearch((prev) => ({ ...prev, [key]: "" }));
+      setOrganicResults((prev) => { const n = { ...prev }; delete n[key]; return n; });
+    }
+    setLentesAdicionales((prev) =>
+      prev.map((lente) => {
+        if (lente.id !== id) return lente;
+        if (!activo) return { ...lente, soloMontura: false };
+        return {
+          ...lente,
+          soloMontura: true,
+          materialId: "",
+          materialNombre: "",
+          precioMaterial: 0,
+          gradoCalculado: undefined,
+          rangoSeleccionado: null,
+          precioTotal: lente.precioMontura || 0,
+        };
+      })
+    );
+  };
+
   const handleUpdateLenteAccesorios = (
     id: string,
     accesorio: keyof AccesoriosLente,
@@ -661,19 +707,20 @@ const SalesProducts: React.FC<SalesProductsProps> = ({
         <div className="space-y-2">
           <Label className="text-sm flex items-center gap-1">
             Material del Orgánico ({tipoOrganico})
-            <span className="text-destructive text-xs">*</span>
+            {!lente.soloMontura && <span className="text-destructive text-xs">*</span>}
           </Label>
           <div className="relative">
             <Input
               className="h-11"
-              placeholder={`Escribe el nombre del orgánico (${tipoOrganico})`}
-              value={organicSearch[organicKey] || ""}
+              placeholder={lente.soloMontura ? "Bloqueado: el cliente ya tiene sus orgánicos" : `Escribe el nombre del orgánico (${tipoOrganico})`}
+              disabled={lente.soloMontura}
+              value={lente.soloMontura ? "" : organicSearch[organicKey] || ""}
               onChange={(e) => handleOrganicSearch(organicKey, e.target.value, lente.tipo)}
               onFocus={(e) => handleOrganicSearch(organicKey, e.target.value, lente.tipo)}
               onBlur={() => cerrarLista(organicKey)}
             />
-            {organicResults[organicKey] && organicResults[organicKey].length > 0 && (
-              <div className="absolute z-50 mt-1 w-full max-h-60 overflow-auto rounded-lg border border-border bg-background shadow-lg">
+            {!lente.soloMontura && organicResults[organicKey] && organicResults[organicKey].length > 0 && (
+              <ListaResultados cantidad={organicResults[organicKey].length}>
                 {organicResults[organicKey].map((org) => {
                   const rangoMostrado = org.rangos[0];
                   return (
@@ -696,9 +743,9 @@ const SalesProducts: React.FC<SalesProductsProps> = ({
                     </button>
                   );
                 })}
-              </div>
+              </ListaResultados>
             )}
-            {organicSearch[organicKey] && organicResults[organicKey] && organicResults[organicKey].length === 0 && (
+            {!lente.soloMontura && organicSearch[organicKey] && organicResults[organicKey] && organicResults[organicKey].length === 0 && (
               <p className="text-xs text-muted-foreground mt-1">
                 No hay orgánicos {tipoOrganico} que cubran el grado {grado.toFixed(2)}. Agrégalo o amplía un rango en Orgánicos.
               </p>
@@ -709,7 +756,9 @@ const SalesProducts: React.FC<SalesProductsProps> = ({
         <div className="space-y-2">
           <Label className="text-sm flex items-center gap-1">
             Buscar Montura
-            <span className="text-muted-foreground text-xs">(opcional)</span>
+            {lente.soloMontura
+              ? <span className="text-destructive text-xs">*</span>
+              : <span className="text-muted-foreground text-xs">(opcional)</span>}
           </Label>
           <div className="relative">
             <Input
@@ -721,7 +770,7 @@ const SalesProducts: React.FC<SalesProductsProps> = ({
               onBlur={() => cerrarLista(frameKey)}
             />
             {materialResults[frameKey] && materialResults[frameKey].length > 0 && (
-              <div className="absolute z-50 mt-1 w-full max-h-60 overflow-auto rounded-lg border border-border bg-background shadow-lg">
+              <ListaResultados cantidad={materialResults[frameKey].length}>
                 {materialResults[frameKey].map((m) => {
                   const seleccionable = puedeSeleccionarMaterial(m);
                   return (
@@ -747,7 +796,7 @@ const SalesProducts: React.FC<SalesProductsProps> = ({
                     </button>
                   );
                 })}
-              </div>
+              </ListaResultados>
             )}
           </div>
         </div>
@@ -865,17 +914,25 @@ const SalesProducts: React.FC<SalesProductsProps> = ({
     <div className="space-y-3">
           {lentesAdicionales.map((lente, index) => (
             <div key={lente.id} data-lente={lente.id} className="border-2 border-primary/20 rounded-lg p-4 bg-primary/5">
-              <div className="flex justify-between items-center mb-3">
-                <div className="flex items-center gap-2">
+              <div className="flex justify-between items-center gap-2 mb-3">
+                <div className="flex flex-1 flex-wrap items-center gap-2">
                   <h4 className="font-medium">{getLenteLabel(lente.tipo, index)}</h4>
                   {intermedio && lente.tipo === "Multifocal" && (
                     <Badge variant="secondary" className="text-[10px]">Incluye intermedio</Badge>
                   )}
-                  {!lente.materialId && (
+                  {faltaEnLente(lente) && (
                     <Badge variant="destructive" className="text-[10px]">
-                      * Material requerido
+                      * {faltaEnLente(lente) === "Montura" ? "Montura requerida" : "Material requerido"}
                     </Badge>
                   )}
+                  <label className="ml-auto flex items-center gap-2 text-xs font-medium cursor-pointer whitespace-nowrap">
+                    <Switch
+                      checked={!!lente.soloMontura}
+                      onCheckedChange={(v) => handleSoloMontura(lente.id, v)}
+                      aria-label="Solo montura"
+                    />
+                    Solo montura
+                  </label>
                 </div>
                 <Button
                   variant="ghost"

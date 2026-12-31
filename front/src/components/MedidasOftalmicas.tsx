@@ -28,6 +28,8 @@ import {
   SheetTitle,
 } from "@/components/ui/sheet";
 import { Separator } from "@/components/ui/separator";
+import { Switch } from "@/components/ui/switch";
+import { completarMedidas, expandirMedida } from "@/lib/medidas";
 import { useToast } from "@/hooks/use-toast";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import {
@@ -329,7 +331,7 @@ const NumericInputField = memo(
 
         if (forceNegative) {
           if (value) {
-            let num = parseFloat(value);
+            let num = parseFloat(expandirMedida(value));
             if (!isNaN(num)) {
               if (num > 0) num = -num;
               num = Math.max(-15, Math.min(0, num));
@@ -345,7 +347,7 @@ const NumericInputField = memo(
         }
 
         if (value && value !== "-" && value !== "+") {
-          const num = parseFloat(value);
+          const num = parseFloat(expandirMedida(value));
           if (!isNaN(num)) {
             const clamped = Math.min(maxValue, Math.max(minValue, num));
             const rounded = Math.round(clamped * 4) / 4;
@@ -414,6 +416,9 @@ interface MedidasOftalmicasProps {
   medidaIdActual?: string | null;
   setMedidaIdActual?: React.Dispatch<React.SetStateAction<string | null>>;
   onLoadMedida?: (medida: MedidaGuardada) => void;
+  /** Medida tomada solo de cerca: se escribe a mano, sin lejos ni ADD. */
+  soloCerca: boolean;
+  setSoloCerca: (v: boolean) => void;
   /** Intermedio (ESF + ADD/2): se muestra en la tabla solo si se activa. */
   intermedio?: boolean;
   setIntermedio?: (v: boolean) => void;
@@ -446,6 +451,8 @@ export const MedidasOftalmicas: React.FC<MedidasOftalmicasProps> = ({
   medidaIdActual = null,
   setMedidaIdActual,
   onLoadMedida,
+  soloCerca,
+  setSoloCerca,
   intermedio = false,
   setIntermedio,
   onAgregarLente,
@@ -470,11 +477,11 @@ export const MedidasOftalmicas: React.FC<MedidasOftalmicasProps> = ({
   const calculateNearMeasures = useCallback(() => {
     if (!add || add === "+" || add === "-") return;
 
-    const addNum = parseFloat(add);
+    const addNum = parseFloat(expandirMedida(add));
     if (isNaN(addNum)) return;
 
     if (lejosDerecho.esfera) {
-      const farNum = parseFloat(lejosDerecho.esfera);
+      const farNum = parseFloat(expandirMedida(lejosDerecho.esfera));
       if (!isNaN(farNum)) {
         const nearSphere = (farNum + addNum).toFixed(2);
         setCercaDerecho((prev) => ({
@@ -487,7 +494,7 @@ export const MedidasOftalmicas: React.FC<MedidasOftalmicasProps> = ({
     }
 
     if (lejosIzquierdo.esfera) {
-      const farNum = parseFloat(lejosIzquierdo.esfera);
+      const farNum = parseFloat(expandirMedida(lejosIzquierdo.esfera));
       if (!isNaN(farNum)) {
         const nearSphere = (farNum + addNum).toFixed(2);
         setCercaIzquierdo((prev) => ({
@@ -564,6 +571,64 @@ export const MedidasOftalmicas: React.FC<MedidasOftalmicasProps> = ({
     [setLejosIzquierdo]
   );
 
+  // Cerca solo se escribe a mano con "Solo cerca"; si no, sale de lejos + ADD.
+  const cambiarCerca = useCallback(
+    (ojo: "derecho" | "izquierdo", field: keyof EyeMeasurement) => (value: string) =>
+      (ojo === "derecho" ? setCercaDerecho : setCercaIzquierdo)((prev) => ({ ...prev, [field]: value })),
+    [setCercaDerecho, setCercaIzquierdo]
+  );
+  const salirCerca = useCallback(
+    (ojo: "derecho" | "izquierdo", field: keyof EyeMeasurement) => (value: string) => {
+      if (value && value !== "-" && value !== "+") cambiarCerca(ojo, field)(formatOpticalValue(value, field));
+    },
+    [cambiarCerca]
+  );
+
+  // Lo que había antes de activar "Solo cerca", para recuperarlo si se desactiva.
+  const antesDeSoloCerca = useRef<{
+    ld: EyeMeasurement; li: EyeMeasurement; cd: EyeMeasurement; ci: EyeMeasurement; add: string;
+  } | null>(null);
+  useEffect(() => { antesDeSoloCerca.current = null; }, [clientId, medidaIdActual]);
+
+  const cambiarSoloCerca = (activar: boolean) => {
+    if (activar) {
+      antesDeSoloCerca.current = { ld: lejosDerecho, li: lejosIzquierdo, cd: cercaDerecho, ci: cercaIzquierdo, add };
+      setLejosDerecho({ ...emptyEye });
+      setLejosIzquierdo({ ...emptyEye });
+      // Si ya había cerca calculada con ADD, queda como punto de partida editable.
+      if (!isAddPositive(add)) {
+        setCercaDerecho({ ...emptyEye });
+        setCercaIzquierdo({ ...emptyEye });
+      }
+      setAdd("");
+    } else {
+      const antes = antesDeSoloCerca.current;
+      setLejosDerecho(antes?.ld ?? { ...emptyEye });
+      setLejosIzquierdo(antes?.li ?? { ...emptyEye });
+      setCercaDerecho(antes?.cd ?? { ...emptyEye });
+      setCercaIzquierdo(antes?.ci ?? { ...emptyEye });
+      setAdd(antes?.add ?? "");
+      antesDeSoloCerca.current = null;
+    }
+    setSoloCerca(activar);
+  };
+
+  // Los campos vacíos valen 0: se llenan solos al continuar.
+  const completarVacios = () => {
+    const m = completarMedidas({ lejosDerecho, lejosIzquierdo, cercaDerecho, cercaIzquierdo, add, soloCerca });
+    setLejosDerecho(m.lejosDerecho);
+    setLejosIzquierdo(m.lejosIzquierdo);
+    setCercaDerecho(m.cercaDerecho);
+    setCercaIzquierdo(m.cercaIzquierdo);
+  };
+
+  const interruptorSoloCerca = (
+    <label className="flex items-center gap-2 text-xs font-medium cursor-pointer whitespace-nowrap">
+      <Switch checked={soloCerca} onCheckedChange={cambiarSoloCerca} aria-label="Solo cerca" />
+      Solo cerca
+    </label>
+  );
+
   const getCompletadoStatus = useCallback(() => {
     const lejosCompleto =
       lejosDerecho.esfera &&
@@ -585,9 +650,10 @@ export const MedidasOftalmicas: React.FC<MedidasOftalmicasProps> = ({
   const { lejosCompleto, cercaCompleto } = getCompletadoStatus();
 
   // ==================================================
-  // CERCA solo visible cuando ADD > 0 (como antes)
+  // CERCA visible cuando ADD > 0 o con "Solo cerca"
   // ==================================================
   const hasValidAdd = isAddPositive(add);
+  const cercaVisible = soloCerca || hasValidAdd;
 
   const cargarHistorial = useCallback(async () => {
     if (!clientId) {
@@ -933,10 +999,12 @@ export const MedidasOftalmicas: React.FC<MedidasOftalmicasProps> = ({
               </div>
             </div>
             <div className="flex items-center gap-2 mt-1 flex-wrap">
-              <Badge variant={lejosCompleto ? "default" : "outline"} className="text-[10px]">
-                {lejosCompleto ? "✓ Lejos" : "Lejos"}
-              </Badge>
-              {hasValidAdd && (
+              {!soloCerca && (
+                <Badge variant={lejosCompleto ? "default" : "outline"} className="text-[10px]">
+                  {lejosCompleto ? "✓ Lejos" : "Lejos"}
+                </Badge>
+              )}
+              {cercaVisible && (
                 <Badge variant={cercaCompleto ? "default" : "outline"} className="text-[10px]">
                   {cercaCompleto ? "✓ Cerca" : "Cerca"}
                 </Badge>
@@ -960,6 +1028,8 @@ export const MedidasOftalmicas: React.FC<MedidasOftalmicasProps> = ({
             } pb-4`}
           >
             <div className="p-4 space-y-4">
+              {interruptorSoloCerca}
+              {!soloCerca && (
               <div className="space-y-3">
                 <div className="flex items-center gap-2 p-2">
                   <Badge
@@ -1101,6 +1171,7 @@ export const MedidasOftalmicas: React.FC<MedidasOftalmicasProps> = ({
                   </div>
                 </div>
               </div>
+              )}
 
               <Separator />
 
@@ -1130,8 +1201,9 @@ export const MedidasOftalmicas: React.FC<MedidasOftalmicasProps> = ({
                     <Label className="text-xs font-medium">ADD</Label>
                     <Input
                       className="h-10 text-sm"
-                      placeholder="+2.00"
-                      value={add}
+                      placeholder={soloCerca ? "No se usa" : "+2.00"}
+                      value={soloCerca ? "" : add}
+                      disabled={soloCerca}
                       onChange={(e) => {
                         setAdd(e.target.value);
                         setAddError(false);
@@ -1147,7 +1219,7 @@ export const MedidasOftalmicas: React.FC<MedidasOftalmicasProps> = ({
                 {NotaField}
               </div>
 
-              {hasValidAdd && (
+              {cercaVisible && (
                 <>
                   <Separator />
                   <div className="space-y-3">
@@ -1179,8 +1251,8 @@ export const MedidasOftalmicas: React.FC<MedidasOftalmicasProps> = ({
                             <Label className="text-[9px] text-muted-foreground">Esfera</Label>
                             <NumericInputField
                               value={cercaDerecho.esfera}
-                              onChange={() => {}}
-                              onBlur={() => {}}
+                              onChange={cambiarCerca("derecho", "esfera")}
+                              onBlur={salirCerca("derecho", "esfera")}
                               placeholder="±0.00"
                               fieldName="mobile-cerca-derecho-esfera"
                               allowSign={true}
@@ -1189,15 +1261,15 @@ export const MedidasOftalmicas: React.FC<MedidasOftalmicasProps> = ({
                               minValue={-15}
                               className="h-10 text-sm"
                               fullWidth={true}
-                              readOnly={true}
+                              readOnly={!soloCerca}
                             />
                           </div>
                           <div className="space-y-1">
                             <Label className="text-[9px] text-muted-foreground">Cilindro</Label>
                             <NumericInputField
                               value={cercaDerecho.cilindro}
-                              onChange={() => {}}
-                              onBlur={() => {}}
+                              onChange={cambiarCerca("derecho", "cilindro")}
+                              onBlur={salirCerca("derecho", "cilindro")}
                               placeholder="0.00"
                               fieldName="mobile-cerca-derecho-cilindro"
                               allowSign={false}
@@ -1207,15 +1279,15 @@ export const MedidasOftalmicas: React.FC<MedidasOftalmicasProps> = ({
                               forceNegative={true}
                               className="h-10 text-sm"
                               fullWidth={true}
-                              readOnly={true}
+                              readOnly={!soloCerca}
                             />
                           </div>
                           <div className="space-y-1">
                             <Label className="text-[9px] text-muted-foreground">Eje</Label>
                             <NumericInputField
                               value={cercaDerecho.eje}
-                              onChange={() => {}}
-                              onBlur={() => {}}
+                              onChange={cambiarCerca("derecho", "eje")}
+                              onBlur={salirCerca("derecho", "eje")}
                               placeholder="0-180"
                               fieldName="mobile-cerca-derecho-eje"
                               allowSign={false}
@@ -1225,7 +1297,7 @@ export const MedidasOftalmicas: React.FC<MedidasOftalmicasProps> = ({
                               integerOnly={true}
                               className="h-10 text-sm"
                               fullWidth={true}
-                              readOnly={true}
+                              readOnly={!soloCerca}
                             />
                           </div>
                         </div>
@@ -1245,8 +1317,8 @@ export const MedidasOftalmicas: React.FC<MedidasOftalmicasProps> = ({
                             <Label className="text-[9px] text-muted-foreground">Esfera</Label>
                             <NumericInputField
                               value={cercaIzquierdo.esfera}
-                              onChange={() => {}}
-                              onBlur={() => {}}
+                              onChange={cambiarCerca("izquierdo", "esfera")}
+                              onBlur={salirCerca("izquierdo", "esfera")}
                               placeholder="±0.00"
                               fieldName="mobile-cerca-izquierdo-esfera"
                               allowSign={true}
@@ -1255,15 +1327,15 @@ export const MedidasOftalmicas: React.FC<MedidasOftalmicasProps> = ({
                               minValue={-15}
                               className="h-10 text-sm"
                               fullWidth={true}
-                              readOnly={true}
+                              readOnly={!soloCerca}
                             />
                           </div>
                           <div className="space-y-1">
                             <Label className="text-[9px] text-muted-foreground">Cilindro</Label>
                             <NumericInputField
                               value={cercaIzquierdo.cilindro}
-                              onChange={() => {}}
-                              onBlur={() => {}}
+                              onChange={cambiarCerca("izquierdo", "cilindro")}
+                              onBlur={salirCerca("izquierdo", "cilindro")}
                               placeholder="0.00"
                               fieldName="mobile-cerca-izquierdo-cilindro"
                               allowSign={false}
@@ -1273,15 +1345,15 @@ export const MedidasOftalmicas: React.FC<MedidasOftalmicasProps> = ({
                               forceNegative={true}
                               className="h-10 text-sm"
                               fullWidth={true}
-                              readOnly={true}
+                              readOnly={!soloCerca}
                             />
                           </div>
                           <div className="space-y-1">
                             <Label className="text-[9px] text-muted-foreground">Eje</Label>
                             <NumericInputField
                               value={cercaIzquierdo.eje}
-                              onChange={() => {}}
-                              onBlur={() => {}}
+                              onChange={cambiarCerca("izquierdo", "eje")}
+                              onBlur={salirCerca("izquierdo", "eje")}
                               placeholder="0-180"
                               fieldName="mobile-cerca-izquierdo-eje"
                               allowSign={false}
@@ -1291,7 +1363,7 @@ export const MedidasOftalmicas: React.FC<MedidasOftalmicasProps> = ({
                               integerOnly={true}
                               className="h-10 text-sm"
                               fullWidth={true}
-                              readOnly={true}
+                              readOnly={!soloCerca}
                             />
                           </div>
                         </div>
@@ -1323,6 +1395,7 @@ export const MedidasOftalmicas: React.FC<MedidasOftalmicasProps> = ({
                 <Button
                   className="flex-1 text-sm"
                   onClick={() => {
+                    completarVacios();
                     setShowMeasurementsModal(false);
                   }}
                 >
@@ -1350,6 +1423,7 @@ export const MedidasOftalmicas: React.FC<MedidasOftalmicasProps> = ({
       isFullScreen,
       addError,
       hasValidAdd,
+      soloCerca,
       medidaIdActual,
       clientId,
       NotaField,
@@ -1359,6 +1433,8 @@ export const MedidasOftalmicas: React.FC<MedidasOftalmicasProps> = ({
       handleLejosIzquierdoChange,
       handleLejosIzquierdoBlur,
       handleOpenHistorial,
+      cambiarCerca,
+      salirCerca,
       setDip,
       setAdd,
       setNota,
@@ -1379,7 +1455,8 @@ export const MedidasOftalmicas: React.FC<MedidasOftalmicasProps> = ({
                 </Badge>
               )}
             </CardTitle>
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-3">
+              {interruptorSoloCerca}
               {setIntermedio && hasValidAdd && (
                 <Button
                   variant={intermedio ? "default" : "outline"}
@@ -1429,6 +1506,8 @@ export const MedidasOftalmicas: React.FC<MedidasOftalmicasProps> = ({
                 </tr>
               </thead>
               <tbody>
+                {!soloCerca && (
+                <>
                 <tr className="border-b hover:bg-muted/5">
                   <td
                     className="py-3 px-4 font-medium align-middle bg-muted/10"
@@ -1528,9 +1607,11 @@ export const MedidasOftalmicas: React.FC<MedidasOftalmicasProps> = ({
                     />
                   </td>
                 </tr>
-                {hasValidAdd && (
+                </>
+                )}
+                {cercaVisible && (
                   <>
-                    {intermedio && [["Derecho (OD)", lejosDerecho, "der"], ["Izquierdo (OI)", lejosIzquierdo, "izq"]].map(([ojo, o, k], i) => {
+                    {intermedio && hasValidAdd && [["Derecho (OD)", lejosDerecho, "der"], ["Izquierdo (OI)", lejosIzquierdo, "izq"]].map(([ojo, o, k], i) => {
                       const ojoM = o as EyeMeasurement;
                       const e = parseFloat(String(ojoM.esfera).replace(",", "."));
                       const a = parseFloat(String(add).replace(",", "."));
@@ -1605,22 +1686,22 @@ export const MedidasOftalmicas: React.FC<MedidasOftalmicasProps> = ({
                       <td className="py-3 px-4">
                         <NumericInputField
                           value={cercaDerecho.esfera}
-                          onChange={() => {}}
-                          onBlur={() => {}}
+                          onChange={cambiarCerca("derecho", "esfera")}
+                          onBlur={salirCerca("derecho", "esfera")}
                           placeholder="±0.00"
                           fieldName="cerca-derecho-esfera"
                           allowSign={true}
                           allowDecimal={true}
                           maxValue={15}
                           minValue={-15}
-                          readOnly={true}
+                          readOnly={!soloCerca}
                         />
                       </td>
                       <td className="py-3 px-4">
                         <NumericInputField
                           value={cercaDerecho.cilindro}
-                          onChange={() => {}}
-                          onBlur={() => {}}
+                          onChange={cambiarCerca("derecho", "cilindro")}
+                          onBlur={salirCerca("derecho", "cilindro")}
                           placeholder="0.00"
                           fieldName="cerca-derecho-cilindro"
                           allowSign={false}
@@ -1628,14 +1709,14 @@ export const MedidasOftalmicas: React.FC<MedidasOftalmicasProps> = ({
                           maxValue={15}
                           minValue={-15}
                           forceNegative={true}
-                          readOnly={true}
+                          readOnly={!soloCerca}
                         />
                       </td>
                       <td className="py-3 px-4">
                         <NumericInputField
                           value={cercaDerecho.eje}
-                          onChange={() => {}}
-                          onBlur={() => {}}
+                          onChange={cambiarCerca("derecho", "eje")}
+                          onBlur={salirCerca("derecho", "eje")}
                           placeholder="0-180"
                           fieldName="cerca-derecho-eje"
                           allowSign={false}
@@ -1643,7 +1724,7 @@ export const MedidasOftalmicas: React.FC<MedidasOftalmicasProps> = ({
                           maxValue={180}
                           minValue={0}
                           integerOnly={true}
-                          readOnly={true}
+                          readOnly={!soloCerca}
                         />
                       </td>
                     </tr>
@@ -1652,22 +1733,22 @@ export const MedidasOftalmicas: React.FC<MedidasOftalmicasProps> = ({
                       <td className="py-3 px-4">
                         <NumericInputField
                           value={cercaIzquierdo.esfera}
-                          onChange={() => {}}
-                          onBlur={() => {}}
+                          onChange={cambiarCerca("izquierdo", "esfera")}
+                          onBlur={salirCerca("izquierdo", "esfera")}
                           placeholder="±0.00"
                           fieldName="cerca-izquierdo-esfera"
                           allowSign={true}
                           allowDecimal={true}
                           maxValue={15}
                           minValue={-15}
-                          readOnly={true}
+                          readOnly={!soloCerca}
                         />
                       </td>
                       <td className="py-3 px-4">
                         <NumericInputField
                           value={cercaIzquierdo.cilindro}
-                          onChange={() => {}}
-                          onBlur={() => {}}
+                          onChange={cambiarCerca("izquierdo", "cilindro")}
+                          onBlur={salirCerca("izquierdo", "cilindro")}
                           placeholder="0.00"
                           fieldName="cerca-izquierdo-cilindro"
                           allowSign={false}
@@ -1675,14 +1756,14 @@ export const MedidasOftalmicas: React.FC<MedidasOftalmicasProps> = ({
                           maxValue={15}
                           minValue={-15}
                           forceNegative={true}
-                          readOnly={true}
+                          readOnly={!soloCerca}
                         />
                       </td>
                       <td className="py-3 px-4">
                         <NumericInputField
                           value={cercaIzquierdo.eje}
-                          onChange={() => {}}
-                          onBlur={() => {}}
+                          onChange={cambiarCerca("izquierdo", "eje")}
+                          onBlur={salirCerca("izquierdo", "eje")}
                           placeholder="0-180"
                           fieldName="cerca-izquierdo-eje"
                           allowSign={false}
@@ -1690,7 +1771,7 @@ export const MedidasOftalmicas: React.FC<MedidasOftalmicasProps> = ({
                           maxValue={180}
                           minValue={0}
                           integerOnly={true}
-                          readOnly={true}
+                          readOnly={!soloCerca}
                         />
                       </td>
                     </tr>
@@ -1724,8 +1805,9 @@ export const MedidasOftalmicas: React.FC<MedidasOftalmicasProps> = ({
                 <Label className="text-sm font-medium">ADD (Adición)</Label>
                 <Input
                   className="h-11"
-                  placeholder="+2.00"
-                  value={add}
+                  placeholder={soloCerca ? "No se usa en solo cerca" : "+2.00"}
+                  value={soloCerca ? "" : add}
+                  disabled={soloCerca}
                   onChange={(e) => {
                     setAdd(e.target.value);
                     setAddError(false);
@@ -1741,8 +1823,8 @@ export const MedidasOftalmicas: React.FC<MedidasOftalmicasProps> = ({
             {onAgregarLente && (
               <Button
                 className="mt-4 w-full gap-2"
-                onClick={onAgregarLente}
-                disabled={!lejosCompleto && !hasValidAdd}
+                onClick={() => { completarVacios(); onAgregarLente(); }}
+                disabled={soloCerca ? !tieneMedidasCerca : !tieneMedidasLejos && !hasValidAdd}
               >
                 <Plus className="w-4 h-4" />
                 Agregar lente con estas medidas
@@ -1769,6 +1851,7 @@ export const MedidasOftalmicas: React.FC<MedidasOftalmicasProps> = ({
       cercaCompleto,
       addError,
       hasValidAdd,
+      soloCerca,
       medidaIdActual,
       clientId,
       NotaField,
@@ -1777,6 +1860,8 @@ export const MedidasOftalmicas: React.FC<MedidasOftalmicasProps> = ({
       handleLejosIzquierdoChange,
       handleLejosIzquierdoBlur,
       handleOpenHistorial,
+      cambiarCerca,
+      salirCerca,
       setDip,
       setAdd,
       setNota,
@@ -1799,10 +1884,10 @@ export const MedidasOftalmicas: React.FC<MedidasOftalmicasProps> = ({
               </CardTitle>
               <div className="flex items-center gap-1.5">
                 <Badge
-                  variant={lejosCompleto && cercaCompleto ? "default" : "secondary"}
+                  variant={(soloCerca || lejosCompleto) && cercaCompleto ? "default" : "secondary"}
                   className="text-[10px]"
                 >
-                  {lejosCompleto && cercaCompleto
+                  {(soloCerca || lejosCompleto) && cercaCompleto
                     ? "✓ Completo"
                     : lejosCompleto || cercaCompleto
                     ? "Parcial"
@@ -1814,6 +1899,8 @@ export const MedidasOftalmicas: React.FC<MedidasOftalmicasProps> = ({
           </CardHeader>
           <CardContent className="p-3">
             <div className="grid grid-cols-2 gap-2 text-xs">
+              {!soloCerca && (
+              <>
               <div className="bg-blue-50/50 dark:bg-blue-950/20 rounded p-2">
                 <p className="text-[10px] text-muted-foreground">Lejos OD</p>
                 <p className="font-mono text-xs truncate">
@@ -1828,7 +1915,9 @@ export const MedidasOftalmicas: React.FC<MedidasOftalmicasProps> = ({
                   {lejosIzquierdo.eje || "-"}
                 </p>
               </div>
-              {hasValidAdd && (
+              </>
+              )}
+              {cercaVisible && (
                 <>
                   <div className="bg-green-50/50 dark:bg-green-950/20 rounded p-2">
                     <p className="text-[10px] text-muted-foreground">Cerca OD</p>
@@ -1876,6 +1965,7 @@ export const MedidasOftalmicas: React.FC<MedidasOftalmicasProps> = ({
       lejosCompleto,
       cercaCompleto,
       hasValidAdd,
+      soloCerca,
       setShowMeasurementsModal,
     ]
   );

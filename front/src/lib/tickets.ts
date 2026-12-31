@@ -3,6 +3,7 @@
 // Varias hojas van en un solo PDF (un solo envío a la impresora); cada hoja mide
 // lo que ocupa su contenido. Franela y estuche no se imprimen.
 import { jsPDF, GState } from "jspdf";
+import { esSoloCerca } from "@/lib/medidas";
 
 export interface OjoTicket { esfera?: string; cilindro?: string; eje?: string }
 export interface MedidasTicket {
@@ -88,7 +89,11 @@ const nombreLente = (l: LenteTicket) => {
   return organico.startsWith(`${sistema} `) ? organico : `${sistema} ${organico}`.trim();
 };
 
-const tieneCerca = (m?: MedidasTicket | null) => (num(m?.add) ?? 0) > 0;
+/** Con montura y sin orgánico: el cliente trae sus propias lunas. */
+const esSoloMontura = (l: LenteTicket) => !!l.montura && (!l.organico || MAY(l.organico) === "SIN ORGÁNICO");
+
+const conAdicion = (m?: MedidasTicket | null) => (num(m?.add) ?? 0) > 0;
+const tieneCerca = (m?: MedidasTicket | null) => conAdicion(m) || esSoloCerca(m);
 const tieneLejos = (m?: MedidasTicket | null) =>
   !!m && [m.lejosDerecho, m.lejosIzquierdo].some((o) => o && (o.esfera || o.cilindro || o.eje));
 
@@ -298,8 +303,12 @@ const bloqueImportes = (l: Lapiz, t: Ticket) => {
 const bloqueDetalle = (l: Lapiz, t: Ticket) => {
   l.fuente(8.5);
   for (const lente of t.lentes) {
-    const nombre = nombreLente(lente);
-    l.dosFilas(nombre).dosFilas(nombre);
+    if (esSoloMontura(lente)) {
+      l.dosFilas(`SOLO MONTURA (${MAY(lente.tipo)})`);
+    } else {
+      const nombre = nombreLente(lente);
+      l.dosFilas(nombre).dosFilas(nombre);
+    }
     if (lente.montura) l.dosFilas(`MONTURA ${MAY(lente.montura)}`);
   }
   for (const p of t.productos) l.dosFilas(`${p.cantidad} ${MAY(p.nombre)}`);
@@ -316,7 +325,7 @@ const hojaLaboratorio = (t: Ticket): Hoja => (doc, y0) => {
   l.baja(1.5);
 
   const m = t.medidas;
-  if (m && tieneLejos(m)) {
+  if (m && (tieneLejos(m) || tieneCerca(m))) {
     // Encabezado en recuadro
     const cols = { tipo: M + 1, ojo: 24, esf: 41, cil: 56, eje: 70 };
     l.doc.setLineWidth(0.25);
@@ -326,8 +335,9 @@ const hojaLaboratorio = (t: Ticket): Hoja => (doc, y0) => {
       .texto("CIL", cols.cil, { align: "right" }).texto("EJE", cols.eje, { align: "right" }).baja(5.5);
 
     const add = num(m.add) ?? 0;
-    const filas: [string, OjoTicket | undefined, OjoTicket | undefined][] = [["LEJOS", m.lejosDerecho, m.lejosIzquierdo]];
-    if (tieneCerca(m) && t.intermedio) {
+    const filas: [string, OjoTicket | undefined, OjoTicket | undefined][] = [];
+    if (!esSoloCerca(m)) filas.push(["LEJOS", m.lejosDerecho, m.lejosIzquierdo]);
+    if (conAdicion(m) && t.intermedio) {
       filas.push(["INTERME", intermedioDe(m.lejosDerecho, add), intermedioDe(m.lejosIzquierdo, add)]);
     }
     if (tieneCerca(m)) filas.push(["CERCA", m.cercaDerecho, m.cercaIzquierdo]);
@@ -342,7 +352,7 @@ const hojaLaboratorio = (t: Ticket): Hoja => (doc, y0) => {
       }
     }
     l.baja(0.8).fuente(8.5).texto("D.I.P", cols.tipo).texto(m.dip || "", cols.ojo);
-    if (tieneCerca(m)) l.texto("ADICION", 52, { align: "right" }).texto(add.toFixed(2), cols.eje, { align: "right" });
+    if (conAdicion(m)) l.texto("ADICION", 52, { align: "right" }).texto(add.toFixed(2), cols.eje, { align: "right" });
     l.baja(6);
   }
 

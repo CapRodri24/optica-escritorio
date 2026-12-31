@@ -151,7 +151,7 @@ export function AccesoriosAlEntregar({ lentes, tiendaId, value, onChange, onSinR
         return (
           <div key={l.id} className="space-y-1.5">
             <p className="text-xs text-muted-foreground">
-              {lentes.length > 1 ? `Lente ${i + 1} · ` : ""}{l.tipo} · {l.organico}
+              {lentes.length > 1 ? `Lente ${i + 1} · ` : ""}{l.tipo} · {l.organico || "Solo montura"}
             </p>
             <div className="grid gap-2">
               {l.franelaId
